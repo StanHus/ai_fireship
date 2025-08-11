@@ -22,6 +22,7 @@ from .ai_analyzer import ContentAnalyzer, Scene, SceneType
 from .voice_engine import VoiceEngine
 from .visual_engine import VisualEngine
 from .video_composer import VideoComposer
+from .cache_manager import AssetCacheManager
 
 # Load environment variables (including .env.local)
 load_dotenv()
@@ -83,6 +84,9 @@ class VideoGenerator:
             raise ValueError(
                 "ElevenLabs API key is required. Set ELEVENLABS_API_KEY environment variable.")
 
+        # Initialize cache manager
+        self.cache_manager = AssetCacheManager()
+
         # Initialize components
         self.content_analyzer = ContentAnalyzer(
             api_key=self.config["openai_api_key"],
@@ -126,6 +130,25 @@ class VideoGenerator:
                 f"\n📄 Loaded markdown: [cyan]{Path(markdown_path).name}[/cyan]")
             console.print(
                 f"📝 Content length: {len(markdown_content)} characters")
+
+            # Create session ID for caching (based on content hash and config)
+            import hashlib
+            config_str = f"{self.config.get('memes_count', 20)}_{self.config.get('meme_duration_seconds', 12)}"
+            session_id = hashlib.md5(f"{markdown_content}_{config_str}".encode()).hexdigest()[:12]
+            
+            # Cache session metadata
+            session_data = {
+                "markdown_path": markdown_path,
+                "output_path": output_path,
+                "content_length": len(markdown_content),
+                "config": {k: v for k, v in self.config.items() if k not in ['openai_api_key', 'elevenlabs_api_key']},
+                "started_at": time.time()
+            }
+            self.cache_manager.cache_session_metadata(session_id, session_data)
+            console.print(f"[dim blue]📝 Session cached: {session_id}[/dim blue]")
+            
+            # Clean up old cache entries proactively
+            self.cache_manager.cleanup_old_cache()
 
             # Create main layout for live updates
             layout = Layout()
@@ -172,9 +195,17 @@ class VideoGenerator:
                     actual_audio_duration = audio_clip.duration
                     audio_clip.close()
                     
-                    # Calculate proportionate meme duration based on actual audio length
-                    meme_sec = max(2.0, actual_audio_duration / memes_count)  # Minimum 2s per meme
-                    console.print(f"📊 Audio duration: {actual_audio_duration:.1f}s, Meme duration: {meme_sec:.1f}s each")
+                    # Ensure memes cover the full audio duration - calculate required meme count
+                    from math import ceil
+                    target_meme_duration = float(self.config.get("meme_duration_seconds", 7.0))
+                    required_memes = ceil(actual_audio_duration / target_meme_duration)
+                    
+                    # Use the larger of requested count or required count to prevent gaps
+                    memes_count = max(memes_count, required_memes)
+                    meme_sec = actual_audio_duration / memes_count  # Exact coverage
+                    
+                    console.print(f"📊 Audio: {actual_audio_duration:.1f}s, Memes: {memes_count}, Duration: {meme_sec:.1f}s each")
+                    console.print(f"🎯 Full coverage: {memes_count * meme_sec:.1f}s (no black screen)")
                 except Exception as e:
                     console.print(f"[yellow]Could not get audio duration, using default: {e}[/yellow]")
                     meme_sec = 8.0  # Faster default

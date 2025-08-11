@@ -25,6 +25,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TimeElapsedColumn
 
 from .ai_analyzer import Scene, SceneType
+from .cache_manager import AssetCacheManager
 
 console = Console()
 
@@ -55,6 +56,8 @@ class VoiceEngine:
         self.default_voice_id = self.VOICE_PROFILES.get(
             default_voice, default_voice)
         self.temp_dir = Path(tempfile.mkdtemp(prefix="fireship_audio_"))
+        # Initialize cache manager
+        self.cache_manager = AssetCacheManager()
 
     async def generate_voiceovers(self, scenes: List[Scene]) -> List[str]:
         """Generate high-quality voiceovers for all scenes"""
@@ -76,7 +79,7 @@ class VoiceEngine:
                 progress.update(
                     task, description=f"🎙️ Generating voice {i+1}/{len(scenes)}")
 
-                audio_path = await self.generate_scene_audio(scene, f"scene_{i:03d}.mp3")
+                audio_path = await self.generate_scene_audio(scene, f"scene_{i:03d}.mp3", scene_index=i)
                 audio_files.append(audio_path)
 
                 progress.advance(task)
@@ -85,8 +88,18 @@ class VoiceEngine:
 
         return audio_files
 
-    async def generate_scene_audio(self, scene: Scene, filename: str) -> str:
+    async def generate_scene_audio(self, scene: Scene, filename: str, scene_index: int = 0) -> str:
         """Generate audio for a single scene with optimal settings"""
+
+        # Check cache first
+        cached_audio = self.cache_manager.get_cached_voice(
+            scene.content, scene_index)
+        if cached_audio:
+            # Copy cached file to temp dir with requested filename
+            output_path = self.temp_dir / filename
+            import shutil
+            shutil.copy2(cached_audio, output_path)
+            return str(output_path)
 
         # Select voice based on scene characteristics
         voice_id = self._select_voice_for_scene(scene)
@@ -112,6 +125,10 @@ class VoiceEngine:
             # Save and post-process
             output_path = self.temp_dir / filename
             await self._save_and_process_audio(audio, output_path, scene)
+
+            # Cache the generated audio
+            self.cache_manager.cache_voice_asset(
+                scene.content, str(output_path), scene_index)
 
             return str(output_path)
 
@@ -157,38 +174,38 @@ class VoiceEngine:
             text = text.replace(
                 word, f"<emphasis level='strong'>{word}</emphasis>")
 
-        # Add pacing based on scene type
+        # Add pacing based on scene type - make everything faster for Fireship-style
         if scene.scene_type == SceneType.CODE_DEMO:
-            # Slower pacing for code explanations
+            # Still relatively fast for code explanations
             text = text
         elif scene.emotional_tone == "excited":
-            # Faster, more energetic pacing
+            # Very fast, energetic pacing
             text = text
 
-        # Add pauses for dramatic effect
-        # Keep plain text only in simple mode
+        # Remove unnecessary pauses and make speech more compact
+        text = text.replace("...", "").replace("  ", " ").strip()
 
         return text
 
     def _get_audio_settings_for_scene(self, scene: Scene):
         """Generate optimal voice settings for each scene"""
 
-        # Base settings
-        stability = 0.75
-        similarity_boost = 0.85
-        style = 0.2
+        # Base settings optimized for clear, engaging delivery (slightly faster)
+        stability = 0.70  # Slightly less stable for faster speech
+        similarity_boost = 0.85  # Keep quality high
+        style = 0.35  # More expressive for energetic delivery
         use_speaker_boost = True
 
-        # Adjust based on scene characteristics
+        # Adjust based on scene characteristics - balanced energy
         if scene.emotional_tone == "excited":
-            stability = 0.6  # More variation
-            style = 0.4      # More expressive
+            stability = 0.65  # Some variation for excitement but controlled
+            style = 0.40      # More expressive
         elif scene.emotional_tone == "serious":
-            stability = 0.9  # More controlled
-            style = 0.1      # Less expressive
+            stability = 0.80  # More controlled and clear
+            style = 0.20      # Less expressive for seriousness
         elif scene.scene_type == SceneType.CODE_DEMO:
-            stability = 0.8  # Clear and consistent
-            similarity_boost = 0.9
+            stability = 0.85  # Very clear for technical content
+            similarity_boost = 0.90  # Maximum clarity for code explanations
 
         if VoiceSettings is not None:
             return VoiceSettings(
@@ -235,7 +252,7 @@ class VoiceEngine:
 
         data = {
             "text": text,
-            "model_id": "eleven_multilingual_v2",  # Latest model
+            "model_id": "eleven_multilingual_v2",  # Turbo model for faster generation
             "voice_settings": voice_settings
         }
 

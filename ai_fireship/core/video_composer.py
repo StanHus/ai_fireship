@@ -817,10 +817,38 @@ class VideoComposer:
 
             # Render
             try:
-                comp.write_videofile(
-                    output_path, fps=self.fps, codec='libx264')
-            except TypeError:
-                comp.write_videofile(output_path)
+                # Ensure output directory exists
+                Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+                
+                # Try with multiple codec options for compatibility
+                try:
+                    comp.write_videofile(
+                        output_path, 
+                        fps=self.fps, 
+                        codec='libx264',
+                        audio_codec='aac',
+                        temp_audiofile_path=None,
+                        remove_temp=True
+                    )
+                except Exception as e1:
+                    console.print(f"[yellow]First codec attempt failed: {e1}[/yellow]")
+                    try:
+                        comp.write_videofile(
+                            output_path,
+                            fps=24,  # Lower FPS for compatibility
+                            codec='libx264',
+                            preset='ultrafast'
+                        )
+                    except Exception as e2:
+                        console.print(f"[yellow]Second codec attempt failed: {e2}[/yellow]")
+                        # Basic fallback
+                        comp.write_videofile(output_path)
+                        
+            except Exception as e:
+                console.print(f"[red]Video rendering failed: {e}[/red]")
+                import traceback
+                console.print(f"[red]Traceback: {traceback.format_exc()}[/red]")
+                raise
 
             return output_path
         except Exception as e:

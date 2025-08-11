@@ -23,6 +23,8 @@ import urllib.parse
 import base64
 
 from .ai_analyzer import Scene, SceneType
+from .cache_manager import AssetCacheManager
+from .meme_strategy_engine import MemeStrategyEngine
 
 console = Console()
 
@@ -252,6 +254,12 @@ class VisualEngine:
         self.cache_dir = self.temp_dir / "cache"
         self.cache_dir.mkdir(exist_ok=True)
 
+        # Initialize asset cache manager
+        self.cache_manager = AssetCacheManager()
+
+        # Initialize strategic meme engine
+        self.meme_strategy_engine = MemeStrategyEngine(openai_api_key)
+
         # Fireship-style color palette
         self.brand_colors = {
             "primary": "#FF6B6B",    # Coral red
@@ -373,96 +381,242 @@ class VisualEngine:
             return await self._create_fallback_meme(scene, scene_index)
 
     async def _fetch_web_meme(self, scene: Scene, scene_index: int) -> Optional[GeneratedVisual]:
-        """Fetch a relevant meme from Reddit via meme-api.com"""
+        """Generate a custom meme using memegen.link API based on scene content"""
         try:
-            console.print(f"[cyan]🔍 Fetching relevant SFW memes...[/cyan]")
+            # Check cache first
+            cached_meme = self.cache_manager.get_cached_meme(
+                scene.content, scene_index)
+            if cached_meme:
+                return GeneratedVisual(
+                    path=cached_meme,
+                    style=VisualStyle.MEME,
+                    relevance_score=scene.meme_opportunity * 1.5,
+                    description="Cached custom meme",
+                    duration_hint=min(3.0, scene.duration_hint * 0.4)
+                )
 
-            # Use the fast meme API for programming memes
-            if any(keyword in ['javascript', 'python', 'code', 'programming', 'bug', 'error'] for keyword in scene.keywords):
-                subreddit = "ProgrammerHumor"
-            else:
-                subreddit = "wholesomememes"  # Changed from dankmemes to avoid NSFW
+            console.print(
+                f"[cyan]🎨 Generating custom meme for scene content...[/cyan]")
 
-            # Try to get multiple memes from the API for better selection
+            # Generate meme text based on scene content and keywords
+            meme_data = await self._generate_meme_content(scene)
+            if not meme_data:
+                return None
+
+            template, top_text, bottom_text = meme_data
+
+            # Create meme URL using memegen.link API
+            meme_url = self._create_memegen_url(
+                template, top_text, bottom_text)
+
+            console.print(
+                f"[dim cyan]Generated: {template} - '{top_text}' / '{bottom_text}'[/dim cyan]")
+
+            # Download the generated meme
             async with httpx.AsyncClient(timeout=15.0) as client:
-                response = await client.get(f"https://meme-api.com/gimme/{subreddit}/10")  # Fetch 10 for better filtering
+                response = await client.get(meme_url)
 
                 if response.status_code == 200:
-                    data = response.json()
-                    memes = data.get("memes", [])
-                    
-                    # Enhanced filtering for SFW and relevant memes
-                    sfw_memes = [m for m in memes if not m.get("nsfw", False) and self._is_meme_appropriate(m)]
-                    
-                    if sfw_memes:
-                        # Pick the most relevant based on title matching keywords
-                        best_meme = self._select_most_relevant_meme(sfw_memes, scene.keywords)
-                        meme_url = best_meme.get("url")
-                        meme_title = best_meme.get("title", "Unknown")
-                        console.print(f"[dim cyan]Selected from {len(sfw_memes)} SFW memes: {meme_title[:30]}...[/dim cyan]")
-                    elif not data.get("nsfw", False):  # Single meme fallback
-                        meme_url = data.get("url")
-                        meme_title = data.get("title", "Unknown")
-                    else:
-                        meme_url = None
-                        meme_title = None
+                    try:
+                        image_path = await self._download_and_save_image(
+                            meme_url,
+                            f"memegen_meme_{scene_index}.jpg"
+                        )
 
-                    if meme_url:
-                        try:
-                            image_path = await self._download_and_save_image(
-                                meme_url,
-                                f"reddit_meme_{scene_index}.jpg"
+                        # Verify image was downloaded successfully
+                        if Path(image_path).exists() and Path(image_path).stat().st_size > 1000:
+                            processed_path = await self._apply_meme_styling(image_path)
+
+                            # Cache the generated meme
+                            meme_metadata = {
+                                "template": template,
+                                "top_text": top_text,
+                                "bottom_text": bottom_text,
+                                "url": meme_url
+                            }
+                            self.cache_manager.cache_meme_asset(
+                                scene.content, processed_path, scene_index, meme_metadata)
+
+                            console.print(
+                                f"[green]✅ Generated custom meme: {template}[/green]")
+
+                            return GeneratedVisual(
+                                path=processed_path,
+                                style=VisualStyle.MEME,
+                                relevance_score=scene.meme_opportunity * 1.5,  # High bonus for custom memes
+                                description=f"Custom: {top_text[:20]}...",
+                                duration_hint=min(
+                                    3.0, scene.duration_hint * 0.4)
                             )
 
-                            # Verify image was downloaded successfully
-                            if Path(image_path).exists() and Path(image_path).stat().st_size > 1000:
-                                processed_path = await self._apply_meme_styling(image_path)
-
-                                console.print(
-                                    f"[green]✅ Found relevant SFW meme: {meme_title}[/green]")
-
-                                return GeneratedVisual(
-                                    path=processed_path,
-                                    style=VisualStyle.MEME,
-                                    relevance_score=scene.meme_opportunity * 1.3,  # High bonus for real memes
-                                    description=f"Reddit: {meme_title[:30]}...",
-                                    duration_hint=min(
-                                        3.0, scene.duration_hint * 0.4)
-                                )
-
-                        except Exception as e:
-                            console.print(
-                                f"[yellow]Failed to download Reddit meme: {e}[/yellow]")
+                    except Exception as e:
+                        console.print(
+                            f"[yellow]Failed to download generated meme: {e}[/yellow]")
 
         except Exception as e:
-            console.print(f"[yellow]Reddit meme fetch failed: {e}[/yellow]")
+            console.print(
+                f"[yellow]Custom meme generation failed: {e}[/yellow]")
 
         return None
+
+    async def _generate_meme_content(self, scene: Scene) -> Optional[tuple]:
+        """Generate meme template and text based on scene content using AI"""
+        try:
+            # Create a prompt for AI to generate relevant meme content
+            content_summary = scene.content[:200] + \
+                ("..." if len(scene.content) > 200 else "")
+            keywords_str = ", ".join(scene.keywords[:5])
+
+            system_prompt = f"""You are a meme generator for tech content. Based on the provided content and keywords, select an appropriate meme template and create witty, relatable text.
+
+Popular meme templates available:
+- drake: two-panel drake pointing (disapproval/approval)
+- buzz: Buzz Lightyear "X everywhere" 
+- fry: Futurama Fry suspicious/thinking
+- doge: Doge "much wow" format
+- db: Distracted Boyfriend (guy looking at another girl)
+- cmm: Change My Mind (Steven Crowder table)
+- gb: Galaxy Brain (4-panel expanding brain)
+- both: "Why not both?" girl
+- pigeon: "Is this a [X]?" butterfly meme
+- woman_yelling_cat: woman pointing/cat at table
+- gru: Gru's Plan (4-panel plan gone wrong)
+- success: Success Kid (fist pump baby)
+- blb: Bad Luck Brian (unfortunate situations)
+- dwight: Schrute Facts (Dwight explaining)
+- interesting: Most Interesting Man ("I don't always...")
+- awesome: Socially Awesome Penguin (green background)
+- awkward: Socially Awkward Penguin (blue background)
+- afraid: Too Afraid to Ask Andy
+- philosoraptor: Thinking Raptor (philosophical questions)
+- clever: Clever Girl (Jurassic Park)
+- insanity: Insanity Wolf (extreme actions)
+- bihw: "It ain't much but it's honest work"
+- fwp: First World Problems (suburban girl)
+- cbg: Comic Book Guy ("worst [X] ever")
+- roll_safe: Roll Safe (guy tapping temple)
+- older: "It's an older code, but it checks out"
+- chair: American Chopper argument
+- cheems: Cheems (doge with speech impediment)
+- disaster_girl: Disaster Girl (girl smiling at fire)
+- bad: "Your X is bad and you should feel bad"
+- astronaut: "Wait it's all X?" "Always has been"
+- bender: "I'm gonna build my own X with blackjack"
+- captain: "Look at me, I'm the captain now"
+- ch: Captain Hindsight ("If you wanted X, you should have Y")
+- cryingfloor: Crying on Floor
+- crazypills: "I feel like I'm taking crazy pills"
+
+Content: {content_summary}
+Keywords: {keywords_str}
+
+Return ONLY in this format:
+TEMPLATE: template_name
+TOP: top text (keep under 40 chars)
+BOTTOM: bottom text (keep under 40 chars, can be empty for single-text memes)
+
+Make it funny, relatable to developers/tech workers, and relevant to the content."""
+
+            response = await self.openai_client.chat.completions.create(
+                model="gpt-5",  # Use GPT-5 for better meme creativity
+                messages=[
+                    {"role": "system", "content": system_prompt}
+                ],
+                max_tokens=150,
+                temperature=0.8  # Higher creativity
+            )
+
+            result = response.choices[0].message.content.strip()
+
+            # Parse the response
+            template = None
+            top_text = ""
+            bottom_text = ""
+
+            for line in result.split('\n'):
+                line = line.strip()
+                if line.startswith('TEMPLATE:'):
+                    template = line.replace('TEMPLATE:', '').strip()
+                elif line.startswith('TOP:'):
+                    top_text = line.replace('TOP:', '').strip()
+                elif line.startswith('BOTTOM:'):
+                    bottom_text = line.replace('BOTTOM:', '').strip()
+
+            if template and top_text:
+                return (template, top_text, bottom_text)
+
+        except Exception as e:
+            console.print(
+                f"[yellow]AI meme content generation failed: {e}[/yellow]")
+
+        # Fallback to simple template selection
+        return self._get_fallback_meme_content(scene)
+
+    def _get_fallback_meme_content(self, scene: Scene) -> tuple:
+        """Fallback meme content generation without AI"""
+        # Simple template selection based on keywords
+        tech_keywords = ['javascript', 'python',
+                         'code', 'bug', 'error', 'programming']
+        work_keywords = ['deadline', 'meeting', 'boss', 'project', 'team']
+
+        if any(kw in scene.keywords for kw in tech_keywords):
+            return ("fry", "Not sure if bug", "Or feature")
+        elif any(kw in scene.keywords for kw in work_keywords):
+            return ("drake", "Working overtime", "Work-life balance")
+        else:
+            return ("both", "Good code", "Why not both?")
+
+    def _create_memegen_url(self, template: str, top_text: str, bottom_text: str = "") -> str:
+        """Create a memegen.link URL for the meme"""
+        # Clean and encode text for URL
+        def clean_text(text: str) -> str:
+            if not text:
+                return "_"
+            # Replace spaces with underscores, handle special characters
+            text = text.replace(" ", "_")
+            text = text.replace("?", "~q")
+            text = text.replace("%", "~p")
+            text = text.replace("#", "~h")
+            text = text.replace("/", "~s")
+            text = text.replace("\\", "~b")
+            text = text.replace('"', "''")
+            return text
+
+        top_clean = clean_text(top_text)
+        bottom_clean = clean_text(bottom_text) if bottom_text else "_"
+
+        # Create the URL
+        if bottom_text:
+            url = f"https://api.memegen.link/images/{template}/{top_clean}/{bottom_clean}.jpg"
+        else:
+            url = f"https://api.memegen.link/images/{template}/{top_clean}.jpg"
+
+        return url
 
     def _select_most_relevant_meme(self, memes: List[dict], keywords: List[str]) -> dict:
         """Select the most relevant meme based on enhanced keyword matching and quality"""
         if not memes:
             return {}
-            
+
         best_score = 0
         best_meme = memes[0]  # Default to first meme
-        
+
         for meme in memes:
             title = meme.get('title', '').lower()
             score = 0
-            
+
             # Score based on keyword matches in title
             for keyword in keywords:
                 if keyword.lower() in title:
                     score += 3  # Exact keyword match (increased weight)
-                
+
                 # Partial matches for compound keywords
                 if any(part in title for part in keyword.lower().split()):
                     score += 1.5
-            
+
             # Enhanced programming-related bonus
             prog_terms = [
-                'code', 'programming', 'dev', 'developer', 'bug', 'error', 
+                'code', 'programming', 'dev', 'developer', 'bug', 'error',
                 'javascript', 'python', 'react', 'api', 'database', 'server',
                 'frontend', 'backend', 'framework', 'library', 'algorithm',
                 'deployment', 'testing', 'debug', 'stackoverflow', 'github',
@@ -471,7 +625,7 @@ class VisualEngine:
             for term in prog_terms:
                 if term in title:
                     score += 2.0  # Higher bonus for tech terms
-            
+
             # Bonus for work/productivity related terms (relevant to AI coaching content)
             work_terms = [
                 'work', 'job', 'boss', 'meeting', 'deadline', 'productivity',
@@ -481,49 +635,49 @@ class VisualEngine:
             for term in work_terms:
                 if term in title:
                     score += 1.8
-            
+
             # Quality indicators
             ups = meme.get('ups', 0)
             if ups > 1000:
                 score += 1.0  # Popular memes are usually better
             elif ups > 500:
                 score += 0.5
-                
+
             # Prefer shorter, clearer titles
             if len(title) < 50:
                 score += 0.5
             elif len(title) > 150:
                 score -= 0.5
-            
+
             if score > best_score:
                 best_score = score
                 best_meme = meme
-        
+
         return best_meme
 
     def _is_meme_appropriate(self, meme: dict) -> bool:
         """Check if meme is appropriate based on title and other criteria"""
         title = meme.get('title', '').lower()
-        
+
         # Filter out inappropriate content keywords
         inappropriate_keywords = [
             'nsfw', 'porn', 'sex', 'nude', 'naked', 'explicit', 'adult',
             'political', 'racist', 'hate', 'violence', 'death', 'suicide',
             'drug', 'alcohol', 'drunk', 'controversial', 'offensive'
         ]
-        
+
         if any(keyword in title for keyword in inappropriate_keywords):
             return False
-            
+
         # Prefer shorter, clearer titles (likely better memes)
         if len(title) > 200:
             return False
-            
+
         # Check if it's a proper meme (has ups/score if available)
         ups = meme.get('ups', 0)
         if ups < 10:  # Filter low-quality memes
             return False
-            
+
         return True
 
     async def _generate_concept_image(self, scene: Scene, scene_index: int) -> Optional[GeneratedVisual]:
@@ -908,65 +1062,251 @@ class VisualEngine:
         )
 
     async def generate_memes_for_text(self, text: str, count: int = 20, duration_each: float = 12.0) -> List[GeneratedVisual]:
-        """Generate a list of meme visuals matched to the text context.
-        Tries Reddit meme API in batch, falls back to local fallback memes.
-        """
+        """Generate strategically diverse meme visuals with zero repetition."""
+        console.print(
+            f"[cyan]🎨 Generating {count} strategically diverse memes...[/cyan]")
+
+        # Reset tracking for new video
+        self.meme_strategy_engine.reset_tracking()
+
+        # Generate strategic meme plan
+        meme_strategies = await self.meme_strategy_engine.generate_strategic_memes(text, count)
+
+        # Convert strategies to actual meme visuals
         memes: List[GeneratedVisual] = []
 
-        # Attempt batch fetch from ProgrammerHumor
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(f"https://meme-api.com/gimme/ProgrammerHumor/{max(1, count)}")
-                if resp.status_code == 200:
-                    data = resp.json()
-                    items = data.get("memes") or []
-                    for i, item in enumerate(items[:count]):
-                        url = item.get("url")
-                        title = item.get("title", "Meme")
-                        if not url:
-                            continue
-                        try:
-                            img_path = await self._download_and_save_image(url, f"reddit_batch_{i}.jpg")
-                            if Path(img_path).exists() and Path(img_path).stat().st_size > 1000:
-                                processed = await self._apply_meme_styling(img_path)
-                                memes.append(GeneratedVisual(
-                                    path=processed,
-                                    style=VisualStyle.MEME,
-                                    relevance_score=0.8,
-                                    description=f"Reddit: {title[:40]}...",
-                                    duration_hint=duration_each,
-                                ))
-                        except Exception as e:
-                            console.print(f"[dim yellow]Skip meme due to download error: {e}[/dim yellow]")
-        except Exception as e:
-            console.print(f"[yellow]Batch Reddit meme fetch failed: {e}[/yellow]")
-
-        # Top up with fallback memes if needed
-        while len(memes) < count:
+        for i, strategy in enumerate(meme_strategies):
             try:
-                idx = len(memes)
-                # Synthetic Scene solely to reuse fallback meme generator
-                synthetic_scene = Scene(
-                    content=text,
-                    scene_type=SceneType.EXPLANATION,
-                    keywords=[],
-                    emotional_tone="humorous",
-                    visual_style="meme_heavy",
-                    duration_hint=duration_each,
-                    meme_opportunity=0.7,
-                    voice_emphasis=[],
-                    transition_style="cut",
-                )
-                fb = await self._create_fallback_meme(synthetic_scene, idx)
-                if fb:
-                    fb.duration_hint = duration_each
-                    memes.append(fb)
-                else:
-                    break
-            except Exception:
-                break
+                # Check cache first
+                cache_key = f"{strategy.template}_{strategy.top_text}_{strategy.bottom_text}"
+                cached_meme = self.cache_manager.get_cached_meme(cache_key, i)
 
+                if cached_meme:
+                    visual = GeneratedVisual(
+                        path=cached_meme,
+                        style=VisualStyle.MEME,
+                        relevance_score=strategy.relevance_score,
+                        description=f"{strategy.template}: {strategy.concept}",
+                        duration_hint=duration_each
+                    )
+                    memes.append(visual)
+                    continue
+
+                # Generate new meme using strategy
+                meme_url = self._create_memegen_url(
+                    strategy.template,
+                    strategy.top_text,
+                    strategy.bottom_text
+                )
+
+                console.print(
+                    f"[dim cyan]🎯 Strategy {i+1}: {strategy.template} - '{strategy.top_text}' / '{strategy.bottom_text}'[/dim cyan]")
+
+                # Download the meme
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    response = await client.get(meme_url)
+
+                    if response.status_code == 200:
+                        image_path = await self._download_and_save_image(
+                            meme_url,
+                            f"strategic_meme_{i}_{strategy.template}.jpg"
+                        )
+
+                        if Path(image_path).exists() and Path(image_path).stat().st_size > 1000:
+                            processed_path = await self._apply_meme_styling(image_path)
+
+                            # Cache the strategic meme
+                            meme_metadata = {
+                                "template": strategy.template,
+                                "top_text": strategy.top_text,
+                                "bottom_text": strategy.bottom_text,
+                                "concept": strategy.concept,
+                                "relevance_score": strategy.relevance_score,
+                                "url": meme_url
+                            }
+                            self.cache_manager.cache_meme_asset(
+                                cache_key, processed_path, i, meme_metadata)
+
+                            visual = GeneratedVisual(
+                                path=processed_path,
+                                style=VisualStyle.MEME,
+                                relevance_score=strategy.relevance_score,
+                                description=f"{strategy.template}: {strategy.concept}",
+                                duration_hint=duration_each
+                            )
+                            memes.append(visual)
+                            console.print(
+                                f"[green]✅ Generated strategic meme {i+1}: {strategy.template}[/green]")
+
+            except Exception as e:
+                console.print(f"[yellow]Strategy {i+1} failed: {e}[/yellow]")
+                # Create fallback meme with unique template
+                try:
+                    fallback = await self._create_strategic_fallback_meme(strategy, i, duration_each)
+                    if fallback:
+                        memes.append(fallback)
+                except Exception:
+                    continue  # Skip if everything fails
+
+        # Display diversity stats
+        stats = self.meme_strategy_engine.get_diversity_stats()
+        console.print(
+            f"[blue]📊 Diversity: {stats['unique_templates']} unique templates, {stats['unique_concepts']} concepts[/blue]")
+
+        console.print(
+            f"[green]Generated {len(memes)} strategically diverse memes![/green]")
         return memes[:count]
+
+    async def _create_strategic_fallback_meme(self, strategy, index: int, duration: float) -> Optional[GeneratedVisual]:
+        """Create fallback meme when strategic generation fails"""
+        try:
+            # Create simple fallback image with text overlay
+            fallback_path = self.temp_dir / \
+                f"fallback_meme_{index}_{strategy.template}.jpg"
+
+            # Create a simple colored background
+            from PIL import Image, ImageDraw, ImageFont
+
+            # Create image
+            img = Image.new('RGB', (800, 600), color=(44, 62, 80))
+            draw = ImageDraw.Draw(img)
+
+            # Try to get a font
+            try:
+                font = ImageFont.truetype("Arial", 48)
+                small_font = ImageFont.truetype("Arial", 36)
+            except OSError:
+                font = ImageFont.load_default()
+                small_font = ImageFont.load_default()
+
+            # Draw meme text
+            top_text = strategy.top_text.upper()
+            bottom_text = strategy.bottom_text.upper()
+
+            # Draw top text
+            bbox = draw.textbbox((0, 0), top_text, font=font)
+            text_width = bbox[2] - bbox[0]
+            draw.text(((800 - text_width) // 2, 50),
+                      top_text, fill='white', font=font)
+
+            # Draw bottom text
+            if bottom_text:
+                bbox = draw.textbbox((0, 0), bottom_text, font=font)
+                text_width = bbox[2] - bbox[0]
+                draw.text(((800 - text_width) // 2, 500),
+                          bottom_text, fill='white', font=font)
+
+            # Draw template name
+            template_text = f"Template: {strategy.template}"
+            draw.text((10, 10), template_text, fill='yellow', font=small_font)
+
+            # Save fallback image
+            img.save(str(fallback_path), 'JPEG')
+
+            return GeneratedVisual(
+                path=str(fallback_path),
+                style=VisualStyle.MEME,
+                relevance_score=0.6,
+                description=f"Fallback: {strategy.concept}",
+                duration_hint=duration
+            )
+
+        except Exception as e:
+            console.print(f"[red]Fallback meme creation failed: {e}[/red]")
+            return None
+
+    def _split_text_into_chunks(self, text: str, count: int) -> List[str]:
+        """Split text into meaningful chunks for meme generation"""
+        sentences = text.replace('\n', ' ').split('. ')
+        if len(sentences) <= count:
+            return sentences + [''] * (count - len(sentences))
+
+        chunk_size = max(1, len(sentences) // count)
+        chunks = []
+        for i in range(0, len(sentences), chunk_size):
+            chunk = '. '.join(sentences[i:i + chunk_size])
+            chunks.append(chunk)
+
+        return chunks[:count]
+
+    async def _extract_keywords_from_text(self, text: str) -> List[str]:
+        """Extract relevant keywords from text using simple NLP"""
+        # Tech/work related keywords
+        tech_keywords = [
+            'javascript', 'python', 'react', 'code', 'programming', 'developer',
+            'bug', 'error', 'api', 'database', 'server', 'frontend', 'backend',
+            'ai', 'machine learning', 'algorithm', 'framework', 'library',
+            'deployment', 'testing', 'debug', 'github', 'productivity',
+            'work', 'deadline', 'meeting', 'project', 'team', 'management'
+        ]
+
+        text_lower = text.lower()
+        found_keywords = [kw for kw in tech_keywords if kw in text_lower]
+
+        # Add some common concepts
+        if any(word in text_lower for word in ['time', 'fast', 'quick', 'speed']):
+            found_keywords.append('efficiency')
+        if any(word in text_lower for word in ['difficult', 'hard', 'complex']):
+            found_keywords.append('complexity')
+        if any(word in text_lower for word in ['simple', 'easy']):
+            found_keywords.append('simplicity')
+
+        return found_keywords[:10]
+
+    async def _create_simple_custom_meme(self, keywords: List[str], index: int, duration: float) -> Optional[GeneratedVisual]:
+        """Create a simple custom meme as fallback"""
+        try:
+            # Predefined meme combinations for common tech scenarios
+            meme_options = [
+                ("drake", "Complex solution", "Simple solution that works"),
+                ("fry", "Not sure if feature", "Or bug"),
+                ("both", "Good documentation", "Why not both?"),
+                ("buzz", "Bugs", "Bugs everywhere"),
+                ("pigeon", "Is this", "A feature?"),
+                ("woman_yelling_at_cat", "Me explaining the bug",
+                 "The code working fine"),
+                ("expanding_brain", "Copy paste", "Understanding the code"),
+                ("distracted_boyfriend", "New framework", "Stable old framework")
+            ]
+
+            # Select based on index for variety
+            template, top_text, bottom_text = meme_options[index % len(
+                meme_options)]
+
+            # Customize based on keywords if available
+            if keywords:
+                if 'javascript' in keywords:
+                    top_text = top_text.replace('bug', 'JS quirk')
+                elif 'python' in keywords:
+                    top_text = top_text.replace('Complex', 'Pythonic')
+                elif 'ai' in keywords or 'machine learning' in keywords:
+                    top_text = top_text.replace('solution', 'AI model')
+
+            meme_url = self._create_memegen_url(
+                template, top_text, bottom_text)
+
+            # Download the meme
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(meme_url)
+                if response.status_code == 200:
+                    image_path = await self._download_and_save_image(
+                        meme_url, f"simple_meme_{index}.jpg"
+                    )
+
+                    if Path(image_path).exists():
+                        processed_path = await self._apply_meme_styling(image_path)
+                        return GeneratedVisual(
+                            path=processed_path,
+                            style=VisualStyle.MEME,
+                            relevance_score=0.7,
+                            description=f"Simple: {top_text[:20]}...",
+                            duration_hint=duration
+                        )
+
+        except Exception as e:
+            console.print(f"[yellow]Simple meme creation failed: {e}[/yellow]")
+
+        return None
 
     def cleanup(self) -> None:
         """Clean up temporary visual files"""

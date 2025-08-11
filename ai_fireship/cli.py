@@ -286,7 +286,7 @@ def config():
         "VIDEO_WIDTH", "1920") + "x" + os.getenv("VIDEO_HEIGHT", "1080"), "✅")
     config_table.add_row("Video FPS", os.getenv("VIDEO_FPS", "60"), "✅")
     config_table.add_row("AI Model", os.getenv(
-        "OPENAI_MODEL", "gpt-5-2024-08-06"), "✅")
+        "OPENAI_MODEL", "gpt-5"), "✅")
 
     console.print(config_table)
 

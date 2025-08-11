@@ -9,9 +9,9 @@ In under 100 milliseconds, it delivers guidance with a 95%+ acceptance rate — 
 The AI Coach listens to existing WorkSmart streams — no extra monitoring tools, no compliance headaches.  
 Three intelligent evaluators keep you at your best:
 
-1. **Focus-Integrity** — catching attention fragmentation.
-2. **Wellbeing & Pace** — spotting stress before burnout.
-3. **Value-Creation** — finding automation opportunities and eliminating busywork.
+1. Focus-Integrity — catching attention fragmentation.
+2. Wellbeing & Pace — spotting stress before burnout.
+3. Value-Creation — finding automation opportunities and eliminating busywork.
 
 Each nudge is transparent, confidence-rated, timed to your rhythm, and adapted to your persona.
 
@@ -23,11 +23,11 @@ Beneath the hood, we applied professional psychology: preserving autonomy, balan
 
 The results speak for themselves:
 
-- **66% productivity gains**
-- **8–12 hours saved per week, per person**
-- **50% fewer low-performers**
-- **A real-time playbook for how to work**
+- 66% productivity gains
+- 8–12 hours saved per week, per person
+- 50% fewer low-performers
+- A real-time playbook for how to work
 
 Most of us start jobs without a manual, learning by trial and error. Now, the AI Coach watches, learns, and guides — giving you the focus, skills, and sanity to do your best work every day.
 
-**WorkSmart. Think smarter. Be unstoppable.**
+WorkSmart. Think smarter. Be unstoppable.

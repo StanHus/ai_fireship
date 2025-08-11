@@ -44,7 +44,7 @@ class Scene:
 class ContentAnalyzer:
     """Advanced content analysis using gpt-5 for scene planning"""
 
-    def __init__(self, api_key: str, model: str = "gpt-5-2024-08-06"):
+    def __init__(self, api_key: str, model: str = "gpt-5"):
         self.client = AsyncOpenAI(api_key=api_key)
         self.model = model
         self.md_parser = MarkdownIt()
@@ -270,7 +270,7 @@ class ContentAnalyzer:
             "recursion", "memory", "cpu", "gpu", "machine learning", "ai",
             "neural network", "model", "training", "inference", "tensor"
         }
-        
+
         # Additional concept keywords for better meme matching
         concept_terms = {
             "deadline", "production", "staging", "localhost", "stackoverflow",
@@ -280,28 +280,29 @@ class ContentAnalyzer:
         }
 
         text_lower = text.lower()
-        
+
         # Find exact tech terms
         found_keywords = [term for term in tech_terms if term in text_lower]
-        
+
         # Find concept terms (can be multi-word)
         found_concepts = [term for term in concept_terms if term in text_lower]
-        
+
         # Look for capitalized terms (likely important)
         capitalized = re.findall(r'\b[A-Z][a-z]+(?:[A-Z][a-z]+)*\b', text)
-        
+
         # Extract programming language file extensions
-        extensions = re.findall(r'\.(?:js|py|ts|jsx|tsx|java|cpp|c|rs|go|rb|php)\b', text_lower)
+        extensions = re.findall(
+            r'\.(?:js|py|ts|jsx|tsx|java|cpp|c|rs|go|rb|php)\b', text_lower)
         ext_keywords = [ext[1:] for ext in extensions]  # Remove the dot
-        
+
         # Combine and deduplicate
         all_keywords = list(set(
-            found_keywords + 
-            found_concepts + 
-            [term.lower() for term in capitalized] + 
+            found_keywords +
+            found_concepts +
+            [term.lower() for term in capitalized] +
             ext_keywords
         ))
-        
+
         # Prioritize by relevance (more specific terms first)
         return sorted(all_keywords, key=lambda x: len(x), reverse=True)[:10]
 
