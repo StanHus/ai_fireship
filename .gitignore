@@ -8,6 +8,13 @@
 .env.test
 .env.production
 
+
+**/__pycache__/
+ai_fireship/__pycache__/
+ai_fireship/core/__pycache__/
+
+
+
 # Python
 __pycache__/
 *.py[cod]

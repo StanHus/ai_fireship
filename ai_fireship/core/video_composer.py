@@ -375,7 +375,7 @@ class VideoComposer:
                         )
                     except TypeError:
                         # If that fails, try with even simpler parameters
-                        final_video.write_videofile(output_path)
+                        final_video.write_videofile(output_path, fps=self.fps)
                 else:
                     console.print(
                         "[red]Cannot render video - MoviePy write_videofile not available[/red]")
@@ -505,8 +505,8 @@ class VideoComposer:
                     target_width, target_height = self.resolution
                     
                     # Scale to fit within 80% of screen to leave some padding
-                    max_width = target_width * 0.8
-                    max_height = target_height * 0.8
+                    max_width = target_width * 0.95
+                    max_height = target_height * 0.95
                     
                     # Calculate scale factor
                     scale = min(max_width / img_width, max_height / img_height)
@@ -762,19 +762,44 @@ class VideoComposer:
     ) -> str:
         """Compose a simple video: sequential memes (ImageClips) with one full voiceover overlay."""
         try:
-            # Build sequential image clips
+            # Get audio duration first to ensure full coverage
+            audio_duration = 10.0  # Default fallback
+            try:
+                if AudioFileClip is not None and Path(audio_path).exists():
+                    temp_audio = AudioFileClip(audio_path)
+                    audio_duration = temp_audio.duration
+                    temp_audio.close()
+            except Exception:
+                pass
+
+            # Build sequential image clips that cycle to fill entire audio duration
             meme_clips: List[VideoClip] = []
             current_start = 0.0
-            for i, visual in enumerate(visuals):
+            visual_index = 0
+            
+            while current_start < audio_duration:
+                if not visuals:
+                    break
+                    
+                # Cycle through visuals if we run out
+                visual = visuals[visual_index % len(visuals)]
+                visual_index += 1
+                
                 try:
                     clip = ImageClip(visual.path)
-                    dur = float(getattr(visual, 'duration_hint', 12.0) or 12.0)
+                    dur = float(getattr(visual, 'duration_hint', 5.0) or 5.0)
+                    
+                    # Ensure we don't exceed audio duration
+                    remaining_time = audio_duration - current_start
+                    if dur > remaining_time:
+                        dur = remaining_time
+                    
                     # Resize to fit canvas while maintaining aspect ratio
                     if hasattr(clip, 'resize'):
                         img_width, img_height = clip.size
                         target_width, target_height = self.resolution
                         # Scale to fit within 90% of screen
-                        scale = min(target_width * 0.9 / img_width, target_height * 0.9 / img_height)
+                        scale = min(target_width * 0.98 / img_width, target_height * 0.98 / img_height)
                         if scale < 1:  # Only downscale, don't upscale
                             clip = clip.resize(scale)
                     # Center the clip on black background
@@ -788,17 +813,29 @@ class VideoComposer:
                     meme_clips.append(clip)
                     current_start += dur
                 except Exception as e:
-                    console.print(f"[yellow]Skipping meme {i+1}: {e}[/yellow]")
+                    console.print(f"[yellow]Skipping meme {visual_index}: {e}[/yellow]")
+                    current_start += 5.0  # Skip forward to avoid infinite loop
 
             if not meme_clips:
-                # At least return a black clip of 5s
-                comp = ColorClip(self.resolution, color=(0, 0, 0), duration=5)
+                # At least return a black clip matching audio duration
+                comp = ColorClip(self.resolution, color=(0, 0, 0), duration=audio_duration)
             else:
-                # Create black background for the entire duration
-                total_duration = current_start
-                bg_clip = ColorClip(self.resolution, color=(0, 0, 0), duration=total_duration)
+                # Create black background for the exact audio duration
+                bg_clip = ColorClip(self.resolution, color=(0, 0, 0), duration=audio_duration)
                 # Composite memes on top of black background
                 comp = CompositeVideoClip([bg_clip] + meme_clips, size=self.resolution)
+
+            # Subtitles disabled - they were unsynced and distracting
+            # For proper subtitles, we'd need word-level timestamps from speech recognition
+            # if captions_text and TextClip is not None:
+            #     try:
+            #         subtitle_clips = self._build_subtitle_clips_from_text(
+            #             captions_text, audio_duration
+            #         )
+            #         if subtitle_clips:
+            #             comp = CompositeVideoClip([comp] + subtitle_clips, size=self.resolution)
+            #     except Exception as e:
+            #         console.print(f"[yellow]Subtitles generation failed: {e}[/yellow]")
 
             # Overlay full voiceover and adjust video duration to match audio
             try:
@@ -820,29 +857,29 @@ class VideoComposer:
                 # Ensure output directory exists
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
                 
-                # Try with multiple codec options for compatibility
+                # Try with reliable codec settings to prevent corruption
+                console.print(f"[cyan]🎬 Rendering video at {self.fps}fps...[/cyan]")
+                
+                # Use safer codec settings
                 try:
                     comp.write_videofile(
-                        output_path, 
-                        fps=self.fps, 
+                        output_path,
+                        fps=self.fps,
                         codec='libx264',
                         audio_codec='aac',
-                        temp_audiofile_path=None,
-                        remove_temp=True
+                        temp_audiofile='temp-audio.m4a',
+                        remove_temp=True,
+                        ffmpeg_params=['-crf', '23', '-preset', 'medium']
                     )
-                except Exception as e1:
-                    console.print(f"[yellow]First codec attempt failed: {e1}[/yellow]")
-                    try:
-                        comp.write_videofile(
-                            output_path,
-                            fps=24,  # Lower FPS for compatibility
-                            codec='libx264',
-                            preset='ultrafast'
-                        )
-                    except Exception as e2:
-                        console.print(f"[yellow]Second codec attempt failed: {e2}[/yellow]")
-                        # Basic fallback
-                        comp.write_videofile(output_path)
+                except Exception as e:
+                    console.print(f"[yellow]First codec attempt failed: {e}[/yellow]")
+                    # Fallback with even simpler settings
+                    comp.write_videofile(
+                        output_path,
+                        fps=self.fps,
+                        codec='libx264',
+                        audio_codec='aac'
+                    )
                         
             except Exception as e:
                 console.print(f"[red]Video rendering failed: {e}[/red]")
@@ -890,6 +927,74 @@ class VideoComposer:
                 f"[yellow]Background music addition failed: {e}[/yellow]")
             return video
 
+    def _build_subtitle_clips_from_text(self, captions_text: str, audio_duration: float) -> List[VideoClip]:
+        """Create timed subtitle TextClips from raw script text.
+
+        Strategy: split the text into short lines and distribute evenly across the audio duration.
+        This avoids alignment issues without needing word-level timestamps.
+        """
+        try:
+            if not captions_text:
+                return []
+
+            # Split into sentence-like chunks
+            import re
+            sentences = re.split(r"(?<=[\.!?])\s+|\n+", captions_text)
+            sentences = [s.strip() for s in sentences if s.strip()]
+            if not sentences:
+                return []
+
+            # Target: ~6 seconds per subtitle or balanced across sentences
+            approx_chunk_sec = 6.0
+            num_chunks = max(1, int(audio_duration // approx_chunk_sec))
+            num_chunks = min(num_chunks, len(sentences))
+
+            # Group sentences into chunks
+            chunks: List[str] = []
+            per_chunk = max(1, len(sentences) // num_chunks)
+            for i in range(0, len(sentences), per_chunk):
+                chunk = " ".join(sentences[i:i + per_chunk])
+                if chunk:
+                    chunks.append(chunk)
+
+            # Compute timings
+            total = float(audio_duration)
+            step = total / len(chunks)
+            clips: List[VideoClip] = []
+            margin_bottom = int(self.resolution[1] * 0.12)
+
+            for idx, text in enumerate(chunks):
+                start = idx * step
+                end = min(total, (idx + 1) * step)
+                dur = max(1.8, end - start)
+
+                # Create styled subtitle
+                try:
+                    txt = TextClip(
+                        text,
+                        fontsize=48,
+                        color='white',
+                        stroke_color='black',
+                        stroke_width=2,
+                        method='caption',
+                        size=(int(self.resolution[0] * 0.9), None),
+                    )
+                except TypeError:
+                    # Older moviepy method signature
+                    txt = TextClip(
+                        text,
+                        fontsize=48,
+                        color='white'
+                    )
+
+                txt = txt.set_position(("center", self.resolution[1] - margin_bottom)).set_start(start).set_duration(dur)
+                clips.append(txt)
+
+            return clips
+        except Exception as e:
+            console.print(f"[yellow]Subtitle build failed: {e}[/yellow]")
+            return []
+
     def _get_audio_duration(self, audio_path: str) -> float:
         """Get duration of audio file"""
         try:
@@ -933,8 +1038,8 @@ class VideoComposer:
                     from moviepy.editor import CompositeVideoClip
                     video = CompositeVideoClip([bg, txt])
 
-                    # Simple write
-                    video.write_videofile(output_path)
+                    # Simple write with required fps
+                    video.write_videofile(output_path, fps=24)
 
                     console.print(
                         f"[green]✅ Fallback video created: {output_path}[/green]")

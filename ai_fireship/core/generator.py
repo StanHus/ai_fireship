@@ -111,10 +111,16 @@ class VideoGenerator:
     async def generate_video(
         self,
         markdown_path: str,
-        output_path: str = "fireship_video.mp4",
+        output_path: str = None,
         background_music_path: Optional[str] = None
     ) -> str:
         """Generate complete video from markdown file"""
+
+        # Set default output path with timestamp in current directory
+        if output_path is None:
+            from datetime import datetime
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            output_path = f"fireship_video_{timestamp}.mp4"
 
         start_time = time.time()
 
@@ -134,8 +140,9 @@ class VideoGenerator:
             # Create session ID for caching (based on content hash and config)
             import hashlib
             config_str = f"{self.config.get('memes_count', 20)}_{self.config.get('meme_duration_seconds', 12)}"
-            session_id = hashlib.md5(f"{markdown_content}_{config_str}".encode()).hexdigest()[:12]
-            
+            session_id = hashlib.md5(
+                f"{markdown_content}_{config_str}".encode()).hexdigest()[:12]
+
             # Cache session metadata
             session_data = {
                 "markdown_path": markdown_path,
@@ -145,8 +152,9 @@ class VideoGenerator:
                 "started_at": time.time()
             }
             self.cache_manager.cache_session_metadata(session_id, session_data)
-            console.print(f"[dim blue]📝 Session cached: {session_id}[/dim blue]")
-            
+            console.print(
+                f"[dim blue]📝 Session cached: {session_id}[/dim blue]")
+
             # Clean up old cache entries proactively
             self.cache_manager.cleanup_old_cache()
 
@@ -164,9 +172,10 @@ class VideoGenerator:
                     "🧠 [bold blue]SIMPLE MODE: FULL VOICEOVER + MEMES[/bold blue]")
                 console.print("="*60)
 
-                memes_count = int(self.config.get("memes_count", 20))
+                memes_count = int(self.config.get(
+                    "memes_count", 30))  # More memes
                 meme_sec = float(self.config.get(
-                    "meme_duration_seconds", 12.0))
+                    "meme_duration_seconds", 5.0))  # Shorter for faster pacing
                 # We'll calculate actual total_hint after generating audio
                 total_hint = memes_count * meme_sec  # Temporary hint
 
@@ -186,28 +195,39 @@ class VideoGenerator:
                 console.print(
                     "🎙️ [bold green]VOICEOVER (FULL TEXT)[/bold green]")
                 console.print("="*60)
-                full_audio = await self.voice_engine.generate_scene_audio(synthetic_scene, "full_voiceover.mp3")
-                
+                # Generate or reuse cached voiceover
+                full_audio = await self.voice_engine.generate_scene_audio(
+                    synthetic_scene,
+                    "full_voiceover.mp3",
+                    scene_index=0,
+                    require_cache=False  # Allow generation if not cached
+                )
+
                 # Get actual audio duration and adjust meme timing
                 try:
                     from moviepy.editor import AudioFileClip
                     audio_clip = AudioFileClip(full_audio)
                     actual_audio_duration = audio_clip.duration
                     audio_clip.close()
-                    
+
                     # Ensure memes cover the full audio duration - calculate required meme count
                     from math import ceil
-                    target_meme_duration = float(self.config.get("meme_duration_seconds", 7.0))
-                    required_memes = ceil(actual_audio_duration / target_meme_duration)
-                    
+                    target_meme_duration = float(
+                        self.config.get("meme_duration_seconds", 7.0))
+                    required_memes = ceil(
+                        actual_audio_duration / target_meme_duration)
+
                     # Use the larger of requested count or required count to prevent gaps
                     memes_count = max(memes_count, required_memes)
                     meme_sec = actual_audio_duration / memes_count  # Exact coverage
-                    
-                    console.print(f"📊 Audio: {actual_audio_duration:.1f}s, Memes: {memes_count}, Duration: {meme_sec:.1f}s each")
-                    console.print(f"🎯 Full coverage: {memes_count * meme_sec:.1f}s (no black screen)")
+
+                    console.print(
+                        f"📊 Audio: {actual_audio_duration:.1f}s, Memes: {memes_count}, Duration: {meme_sec:.1f}s each")
+                    console.print(
+                        f"🎯 Full coverage: {memes_count * meme_sec:.1f}s (no black screen)")
                 except Exception as e:
-                    console.print(f"[yellow]Could not get audio duration, using default: {e}[/yellow]")
+                    console.print(
+                        f"[yellow]Could not get audio duration, using default: {e}[/yellow]")
                     meme_sec = 8.0  # Faster default
 
                 console.print("\n" + "="*60)

@@ -323,7 +323,7 @@ class ContentAnalyzer:
                     "content": f"Video has these emotional tones: {tone_summary}. Suggest music style."
                 }
             ],
-            max_tokens=100
+            max_completion_tokens=100
         )
 
         return response.choices[0].message.content.strip()

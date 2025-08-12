@@ -37,34 +37,10 @@ class AssetCacheManager:
         return hashlib.md5(content.encode('utf-8')).hexdigest()[:12]
     
     def cache_voice_asset(self, content: str, voice_file_path: str, scene_index: int = 0) -> str:
-        """Cache a generated voice file"""
-        try:
-            content_hash = self._get_content_hash(content)
-            cache_key = f"{content_hash}_scene_{scene_index}"
-            
-            # Copy voice file to cache
-            cached_voice_path = self.voice_cache_dir / f"{cache_key}.mp3"
-            shutil.copy2(voice_file_path, cached_voice_path)
-            
-            # Store metadata
-            metadata = {
-                "content_preview": content[:100],
-                "original_path": voice_file_path,
-                "cached_at": datetime.now().isoformat(),
-                "scene_index": scene_index,
-                "file_size": os.path.getsize(voice_file_path)
-            }
-            
-            metadata_path = self.metadata_cache_dir / f"{cache_key}_voice.json"
-            with open(metadata_path, 'w') as f:
-                json.dump(metadata, f, indent=2)
-            
-            console.print(f"[dim green]🎙️ Cached voice: {cache_key}[/dim green]")
-            return str(cached_voice_path)
-            
-        except Exception as e:
-            console.print(f"[yellow]Warning: Could not cache voice asset: {e}[/yellow]")
-            return voice_file_path
+        """Cache a generated voice file - DISABLED"""
+        # COMPLETELY DISABLE CACHING - Just return original path
+        console.print(f"[dim yellow]🚫 Voice caching disabled[/dim yellow]")
+        return voice_file_path
     
     def get_cached_voice(self, content: str, scene_index: int = 0) -> Optional[str]:
         """Retrieve cached voice file if available"""
@@ -96,40 +72,18 @@ class AssetCacheManager:
             return None
     
     def cache_meme_asset(self, content: str, meme_file_path: str, meme_index: int = 0, meme_metadata: Optional[Dict] = None) -> str:
-        """Cache a generated meme file"""
-        try:
-            content_hash = self._get_content_hash(content)
-            cache_key = f"{content_hash}_meme_{meme_index}"
-            
-            # Get file extension
-            original_ext = Path(meme_file_path).suffix
-            cached_meme_path = self.memes_cache_dir / f"{cache_key}{original_ext}"
-            
-            # Copy meme file to cache
-            shutil.copy2(meme_file_path, cached_meme_path)
-            
-            # Store metadata
-            metadata = {
-                "content_preview": content[:100],
-                "original_path": meme_file_path,
-                "cached_at": datetime.now().isoformat(),
-                "meme_index": meme_index,
-                "file_size": os.path.getsize(meme_file_path),
-                "meme_data": meme_metadata or {}
-            }
-            
-            metadata_path = self.metadata_cache_dir / f"{cache_key}_meme.json"
-            with open(metadata_path, 'w') as f:
-                json.dump(metadata, f, indent=2)
-            
-            console.print(f"[dim magenta]🎨 Cached meme: {cache_key}[/dim magenta]")
-            return str(cached_meme_path)
-            
-        except Exception as e:
-            console.print(f"[yellow]Warning: Could not cache meme asset: {e}[/yellow]")
-            return meme_file_path
+        """Cache a generated meme file - DISABLED"""
+        # COMPLETELY DISABLE MEME CACHING
+        console.print(f"[dim yellow]🚫 Meme caching disabled[/dim yellow]")
+        return meme_file_path
     
     def get_cached_meme(self, content: str, meme_index: int = 0) -> Optional[str]:
+        """Retrieve cached meme file if available - DISABLED"""
+        # COMPLETELY DISABLE MEME CACHE RETRIEVAL
+        console.print(f"[dim yellow]🚫 Meme cache lookup disabled[/dim yellow]")
+        return None
+
+    def get_cached_meme_OLD(self, content: str, meme_index: int = 0) -> Optional[str]:
         """Retrieve cached meme file if available"""
         try:
             content_hash = self._get_content_hash(content)

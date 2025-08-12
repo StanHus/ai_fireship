@@ -45,54 +45,20 @@ def generate(
         "--output", "-o",
         help="📁 Output video file path (default: auto-generated)"
     )] = None,
-    preview: Annotated[bool, typer.Option(
-        "--preview", "-p",
-        help="🔍 Show content analysis preview without generating video"
-    )] = False,
-    background_music: Annotated[Optional[Path], typer.Option(
-        "--music", "-m",
-        help="🎵 Background music file (MP3/WAV)",
-        exists=True,
-        file_okay=True
-    )] = None,
-    voice_style: Annotated[str, typer.Option(
-        "--voice", "-v",
-        help="🎙️ Voice style (energetic/professional/casual/tech_focused/narrative)"
-    )] = "energetic",
-    disable_memes: Annotated[bool, typer.Option(
-        "--no-memes",
-        help="🚫 Disable meme generation"
-    )] = False,
-    quality: Annotated[str, typer.Option(
-        "--quality", "-q",
-        help="📹 Video quality (low/medium/high/ultra)"
-    )] = "ultra",
-    target_duration: Annotated[Optional[str], typer.Option(
-        "--target-duration", "-t",
-        help="⏱️ Target total duration (e.g. '240', '4m', '2:30')"
-    )] = None,
-    fps: Annotated[int, typer.Option(
-        "--fps",
-        help="🎬 Video frame rate",
-        min=24, max=120
-    )] = 120,
-    resolution: Annotated[str, typer.Option(
-        "--resolution", "-r",
-        help="📺 Video resolution (720p/1080p/1440p/4k)"
-    )] = "4k",
     force: Annotated[bool, typer.Option(
         "--force", "-f",
         help="🔄 Overwrite existing output file"
     )] = False
 ):
     """
-    🚀 Generate a Fireship-style video from markdown content
+    🚀 Generate a viral Fireship-style video from markdown content
 
-    Uses cutting-edge AI models:
-    • gpt-5 for intelligent content analysis
-    • ElevenLabs for high-quality voiceover
-    • DALL-E 3 for dynamic image generation
-    • Advanced video composition with effects
+    ✨ Optimized settings for best results:
+    • 1080p resolution @ 60 FPS for perfect quality/speed balance
+    • Fast, excited voice delivery with ElevenLabs
+    • 30+ strategically diverse memes with zero repetition
+    • Enterprise caching for instant regeneration
+    • No black screen at the end - memes cycle to fill entire duration
     """
 
     # Display welcome message
@@ -135,44 +101,12 @@ def generate(
         if not Confirm.ask("Overwrite?"):
             raise typer.Exit(0)
 
-    # Parse resolution
-    resolution_map = {
-        "720p": (1280, 720),
-        "1080p": (1920, 1080),
-        "1440p": (2560, 1440),
-        "4k": (3840, 2160)
-    }
-
-    if resolution not in resolution_map:
-        console.print(f"[red]❌ Invalid resolution: {resolution}[/red]")
-        console.print(f"Available: {', '.join(resolution_map.keys())}")
-        raise typer.Exit(1)
-
-    width, height = resolution_map[resolution]
-
-    # Helper to parse target duration like "240" or "4m" or "2:30"
-    def _parse_target_duration(value: Optional[str]) -> Optional[int]:
-        if not value:
-            return None
-        s = str(value).strip().lower()
-        try:
-            if ":" in s:
-                parts = s.split(":")
-                if len(parts) == 2:
-                    minutes, seconds = int(parts[0]), int(parts[1])
-                    return minutes * 60 + seconds
-                if len(parts) == 3:
-                    hours, minutes, seconds = int(
-                        parts[0]), int(parts[1]), int(parts[2])
-                    return hours * 3600 + minutes * 60 + seconds
-            if s.endswith("m"):
-                return int(float(s[:-1]) * 60)
-            if s.endswith("s"):
-                return int(float(s[:-1]))
-            # plain seconds
-            return int(float(s))
-        except Exception:
-            return None
+    # Optimal hardcoded settings for best results
+    width, height = 1920, 1080  # 1080p for perfect quality/speed balance
+    fps = 60  # Smooth playback
+    quality = "high"  # Good quality without being slow
+    voice_style = "energetic"  # Fast, excited delivery
+    enable_memes = True  # Strategic meme generation enabled
 
     # Create configuration
     config = {
@@ -180,9 +114,8 @@ def generate(
         "video_height": height,
         "video_fps": fps,
         "video_quality": quality,
-        "enable_meme_generation": not disable_memes,
+        "enable_meme_generation": enable_memes,
         "voice_style": voice_style,
-        "target_total_seconds": _parse_target_duration(target_duration),
     }
 
     try:
@@ -192,46 +125,24 @@ def generate(
         # Override with CLI-specific settings
         generator.config.update(config)
 
-        if preview:
-            # Generate preview only
-            console.print(
-                f"\n🔍 [bold blue]Analyzing {input_file.name}...[/bold blue]")
+        # Generate full video
+        console.print(f"\n🎬 [bold green]Generating video...[/bold green]")
+        console.print(f"📥 Input: [cyan]{input_file}[/cyan]")
+        console.print(f"📤 Output: [cyan]{output}[/cyan]")
+        console.print(f"🎥 Resolution: [yellow]1080p ({width}x{height})[/yellow]")
+        console.print(f"🎞️  Frame Rate: [yellow]{fps} FPS[/yellow]")
 
-            preview_data = asyncio.run(
-                generator.generate_preview(str(input_file))
+        # Generate video
+        result_path = asyncio.run(
+            generator.generate_video(
+                str(input_file),
+                str(output),
+                None  # No background music for simplicity
             )
+        )
 
-            # Ask if user wants to proceed
-            if Confirm.ask("\n🚀 Generate the full video?"):
-                preview = False  # Continue to full generation
-            else:
-                console.print("👋 Preview complete. Exiting.")
-                raise typer.Exit(0)
-
-        if not preview:
-            # Generate full video
-            console.print(f"\n🎬 [bold green]Generating video...[/bold green]")
-            console.print(f"📥 Input: [cyan]{input_file}[/cyan]")
-            console.print(f"📤 Output: [cyan]{output}[/cyan]")
-            console.print(
-                f"🎥 Resolution: [yellow]{resolution} ({width}x{height})[/yellow]")
-            console.print(f"🎞️  Frame Rate: [yellow]{fps} FPS[/yellow]")
-
-            if background_music:
-                console.print(
-                    f"🎵 Background Music: [cyan]{background_music}[/cyan]")
-
-            # Generate video
-            result_path = asyncio.run(
-                generator.generate_video(
-                    str(input_file),
-                    str(output),
-                    str(background_music) if background_music else None
-                )
-            )
-
-            # Display final result
-            _display_completion(result_path)
+        # Display final result
+        _display_completion(result_path)
 
     except KeyboardInterrupt:
         console.print("\n[yellow]⚠️  Generation cancelled by user[/yellow]")

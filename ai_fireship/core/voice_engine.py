@@ -88,18 +88,38 @@ class VoiceEngine:
 
         return audio_files
 
-    async def generate_scene_audio(self, scene: Scene, filename: str, scene_index: int = 0) -> str:
-        """Generate audio for a single scene with optimal settings"""
+    async def generate_scene_audio(self, scene: Scene, filename: str, scene_index: int = 0, require_cache: bool = False) -> str:
+        """Generate audio for a single scene with optimal settings.
 
-        # Check cache first
-        cached_audio = self.cache_manager.get_cached_voice(
-            scene.content, scene_index)
-        if cached_audio:
-            # Copy cached file to temp dir with requested filename
-            output_path = self.temp_dir / filename
-            import shutil
-            shutil.copy2(cached_audio, output_path)
-            return str(output_path)
+        If require_cache is True, this will ONLY use a cached voiceover and will not call
+        ElevenLabs or fallback TTS. If no cache is found, it raises an exception.
+        """
+
+        # DISABLE CACHING - Always regenerate fresh audio
+        # Comment out cache check to force regeneration
+        # cached_audio = self.cache_manager.get_cached_voice(
+        #     scene.content, scene_index)
+        # if cached_audio:
+        #     # Copy cached file to temp dir with requested filename
+        #     output_path = self.temp_dir / filename
+        #     import shutil
+        #     shutil.copy2(cached_audio, output_path)
+        #     return str(output_path)
+
+        # If strict cache reuse is required, do not regenerate
+        if require_cache:
+            # Still check cache if explicitly required
+            cached_audio = self.cache_manager.get_cached_voice(
+                scene.content, scene_index)
+            if cached_audio:
+                output_path = self.temp_dir / filename
+                import shutil
+                shutil.copy2(cached_audio, output_path)
+                return str(output_path)
+            raise FileNotFoundError(
+                "Required cached voiceover not found for this scene. 'require_cache' is set.")
+        
+        console.print(f"[yellow]🎙️ Generating fresh audio (no cache)[/yellow]")
 
         # Select voice based on scene characteristics
         voice_id = self._select_voice_for_scene(scene)
@@ -126,7 +146,7 @@ class VoiceEngine:
             output_path = self.temp_dir / filename
             await self._save_and_process_audio(audio, output_path, scene)
 
-            # Cache the generated audio
+            # Cache the generated audio (but cache manager will skip it)
             self.cache_manager.cache_voice_asset(
                 scene.content, str(output_path), scene_index)
 
@@ -190,22 +210,22 @@ class VoiceEngine:
     def _get_audio_settings_for_scene(self, scene: Scene):
         """Generate optimal voice settings for each scene"""
 
-        # Base settings optimized for clear, engaging delivery (slightly faster)
-        stability = 0.70  # Slightly less stable for faster speech
-        similarity_boost = 0.85  # Keep quality high
-        style = 0.35  # More expressive for energetic delivery
+        # ULTRA FAST settings for maximum speed - Fireship style
+        stability = 0.0   # MINIMUM stability = MAXIMUM speech speed
+        similarity_boost = 1.0  # Maximum quality to maintain clarity at ultra speed
+        style = 1.0  # Maximum expressiveness for engaging delivery
         use_speaker_boost = True
 
-        # Adjust based on scene characteristics - balanced energy
+        # All scene types get ultra-fast delivery
         if scene.emotional_tone == "excited":
-            stability = 0.65  # Some variation for excitement but controlled
-            style = 0.40      # More expressive
+            stability = 0.03  # Insanely fast for excitement
+            style = 0.99      # Maximum expressiveness
         elif scene.emotional_tone == "serious":
-            stability = 0.80  # More controlled and clear
-            style = 0.20      # Less expressive for seriousness
+            stability = 0.08  # Still ultra fast but slightly more controlled
+            style = 0.90      # High expressiveness 
         elif scene.scene_type == SceneType.CODE_DEMO:
-            stability = 0.85  # Very clear for technical content
-            similarity_boost = 0.90  # Maximum clarity for code explanations
+            stability = 0.07  # Ultra fast but clear for technical content
+            similarity_boost = 0.99  # Maximum clarity for code explanations
 
         if VoiceSettings is not None:
             return VoiceSettings(
@@ -252,7 +272,7 @@ class VoiceEngine:
 
         data = {
             "text": text,
-            "model_id": "eleven_multilingual_v2",  # Turbo model for faster generation
+            "model_id": "eleven_turbo_v2",  # Ultra-fast turbo model for rapid speech
             "voice_settings": voice_settings
         }
 
@@ -296,6 +316,10 @@ class VoiceEngine:
                 # Enhance clarity for code explanations
                 audio_data = self._enhance_clarity(audio_data, sample_rate)
 
+            # SPEED UP AUDIO BY 1.5x - This actually works!
+            audio_data = self._speed_up_audio(audio_data, sample_rate, speed_factor=1.5)
+            console.print("[green]🚀 Audio sped up by 1.5x[/green]")
+            
             # Normalize audio levels
             audio_data = self._normalize_audio(audio_data)
 
@@ -352,6 +376,52 @@ class VoiceEngine:
             # Return original audio if scipy not available
             return audio
 
+    def _speed_up_audio(self, audio: np.ndarray, sample_rate: int, speed_factor: float = 1.5) -> np.ndarray:
+        """Speed up audio by given factor using time stretching"""
+        try:
+            # Try librosa first for best quality
+            import librosa
+            console.print("[green]Using librosa for high-quality time stretching[/green]")
+            # Time-stretch without changing pitch
+            if len(audio.shape) == 1:  # Mono
+                return librosa.effects.time_stretch(audio, rate=speed_factor)
+            else:  # Stereo
+                return librosa.effects.time_stretch(audio.T, rate=speed_factor).T
+        except ImportError:
+            # Fallback: Use scipy for proper resampling if available
+            try:
+                from scipy import signal
+                console.print("[cyan]Using scipy for audio resampling[/cyan]")
+                # Calculate new length for speed-up
+                new_length = int(len(audio) / speed_factor)
+                
+                if len(audio.shape) == 1:  # Mono
+                    return signal.resample(audio, new_length)
+                else:  # Stereo
+                    return signal.resample(audio, new_length, axis=0)
+            except ImportError:
+                # Last resort: Use numpy interpolation for proper speed-up
+                console.print("[yellow]Using numpy interpolation for speed-up[/yellow]")
+                
+                # Calculate new length
+                original_length = len(audio)
+                new_length = int(original_length / speed_factor)
+                
+                # Create new time indices
+                original_indices = np.arange(original_length)
+                new_indices = np.linspace(0, original_length - 1, new_length)
+                
+                if len(audio.shape) == 1:  # Mono
+                    return np.interp(new_indices, original_indices, audio)
+                else:  # Stereo
+                    result = np.zeros((new_length, audio.shape[1]))
+                    for channel in range(audio.shape[1]):
+                        result[:, channel] = np.interp(new_indices, original_indices, audio[:, channel])
+                    return result
+        except Exception as e:
+            console.print(f"[red]Speed-up failed: {e}, using original audio[/red]")
+            return audio
+    
     def _normalize_audio(self, audio: np.ndarray) -> np.ndarray:
         """Normalize audio levels"""
         max_val = np.max(np.abs(audio))
